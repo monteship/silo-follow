@@ -1,4 +1,4 @@
-<h1><img src="follow/img/ico-follow.svg" width="40" height="40" align="center" alt=""> Follow</h1>
+<h1><img src="follow/img/ico-follow.svg" width="40" height="40" align="top" alt=""> Follow</h1>
 
 A plugin for [Silo](https://github.com/YouROK/TorrServer) (the successor of TorrServer) that keeps a series up to date.
 Uploaders add new episodes by replacing the torrent of the same topic; Follow notices and swaps the torrent in your library.
