@@ -4,6 +4,8 @@ A plugin for [Silo](https://github.com/YouROK/TorrServer) (the successor of Torr
 Uploaders add new episodes by replacing the torrent of the same topic; Follow notices and swaps the torrent in your library.
 Title, poster, category and watched marks stay.
 
+![The Follow page: followed series and a field to add one by its link](docs/series.png)
+
 - **Add a series by its link**: on the Follow page, or by posting it in a Telegram topic.
 - **Sites**: RuTracker, Toloka, AniLiberty. Each is one entry in [`follow/sites.json`](follow/sites.json); see [SITES.md](SITES.md) to add one.
 - **Safe swap**: the old torrent goes only when the new one has its file list and nobody is watching (12 h at most).
@@ -39,6 +41,8 @@ Silo is expected in `/opt/silo`, running as user `silo` on port 8090 of the same
    systemctl enable --now silo-follow.timer silo-follow-bot.service
    ```
 3. Open Follow in Silo and fill in the Toloka login and the Telegram bot, if you want them.
+
+   ![Settings: Toloka login and Telegram bot](docs/settings.png)
 
 The key lets the plugin recognise its helper, and encrypts the saved login and token in Silo's database. Without the key
 they have to be entered again.
