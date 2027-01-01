@@ -1,0 +1,333 @@
+#!/usr/bin/python3
+"""Helper of the Silo plugin "Follow" (run by silo-follow.timer, every 5 min).
+
+Wakes the plugin (feeds, APIs, swaps, Telegram), then reads the pages of followed topics, each at most once an hour.
+"silo-follow listen" (silo-follow-bot.service, always on) follows topic links posted in the Telegram topic.
+
+Silo plugins have no timers and damage binary data, so sites with .torrent downloads are read here: open the topic's
+page (signed in if the site needs it), fetch the .torrent when its link changed, and hand the plugin a magnet made
+from it. Which sites, how to read them and the logins all come from the plugin (its sites.json and settings page).
+/etc/silo-follow/key proves us to the plugin."""
+import hashlib, html, http.cookiejar, json, os, re, sys, time
+import urllib.error, urllib.parse, urllib.request
+
+# The environment is set by systemd (directories) and by the tests (the rest)
+PLUGIN = os.environ.get("SILO_URL", "http://127.0.0.1:8090") + "/plugins/follow/api/"
+CREDS = os.environ.get("CREDENTIALS_DIRECTORY", "/etc/silo-follow")
+STATE = os.environ.get("STATE_DIRECTORY", "/var/lib/silo-follow")
+EVERY = int(os.environ.get("FOLLOW_EVERY", 3600))         # seconds between two looks at the same page
+PAUSE = float(os.environ.get("FOLLOW_PAUSE", 2))          # seconds between two pages of a site
+TELEGRAM = os.environ.get("TELEGRAM_URL", "https://api.telegram.org")
+WAIT = int(os.environ.get("TELEGRAM_WAIT", 25))           # seconds one question to Telegram stays open
+REST = float(os.environ.get("TELEGRAM_REST", 15))         # seconds between looks at the settings when not listening
+
+
+class Problem(Exception):
+    """Something the user should read on the Follow page."""
+
+
+class LoginProblem(Problem):
+    """Not one topic's fault: stops the whole site."""
+
+
+def bdecode(b, i=0):
+    """Bencode -> (value, end). Dictionaries remember where the value of "info" lies (key b"info raw")."""
+    c = b[i:i + 1]
+    if c == b"i":
+        e = b.index(b"e", i)
+        return int(b[i + 1:e]), e + 1
+    if c == b"l":
+        out, i = [], i + 1
+        while b[i:i + 1] != b"e":
+            v, i = bdecode(b, i)
+            out.append(v)
+        return out, i + 1
+    if c == b"d":
+        out, i = {}, i + 1
+        while b[i:i + 1] != b"e":
+            k, i = bdecode(b, i)
+            v, e = bdecode(b, i)
+            out[k] = v
+            if k == b"info":
+                out[b"info raw"] = b[i:e]
+            i = e
+        return out, i + 1
+    e = b.index(b":", i)
+    n = e + 1 + int(b[i:e])
+    return b[e + 1:n], n
+
+
+def magnet(data, name):
+    """.torrent -> (hash, magnet link with its trackers)"""
+    try:
+        t, _ = bdecode(data)
+        raw, info = t[b"info raw"], t[b"info"]
+        info[b"pieces"]
+    except (ValueError, KeyError, IndexError, TypeError):
+        raise Problem(name + " sent something that is not a torrent file") from None
+    urls = [t[b"announce"]] if b"announce" in t else []
+    urls += [u for tier in t.get(b"announce-list", []) for u in tier]
+    h = hashlib.sha1(raw).hexdigest()
+    tr = "".join("&tr=" + urllib.parse.quote(u, safe="") for u in dict.fromkeys(urls))
+    return h, f"magnet:?xt=urn:btih:{h}&dn={urllib.parse.quote(info.get(b'name', b''), safe='')}{tr}"
+
+
+class Site:
+    """One "page" entry of sites.json."""
+    def __init__(self, site, cookies):
+        self.site, self.login = site, site.get("login")
+        self.jar = http.cookiejar.LWPCookieJar(cookies)
+        if os.path.exists(cookies):
+            try:
+                self.jar.load(ignore_discard=True)
+            except http.cookiejar.LoadError:
+                pass
+        self.http = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(self.jar))
+
+    def get(self, url, data=None):
+        q = urllib.request.Request(url, urllib.parse.urlencode(data).encode() if data else None, {"User-Agent": "silo-follow/1.0"})
+        with self.http.open(q, timeout=30) as r:
+            return r.geturl(), r.read()
+
+    def signed_in(self):
+        return self.login["guest"] not in self.get(self.login["check"])[0]
+
+    def sign_in(self, user, password):
+        self.get(self.login["url"], {self.login["user"]: user, self.login["password"]: password, **self.login.get("fields", {})})
+        if not self.signed_in():
+            raise LoginProblem(self.site["name"] + " did not accept the login")
+        self.jar.save(ignore_discard=True)
+
+    def topic(self, number):
+        """-> (title, torrent or magnet link, poster); the link is "" if the page has none (guest, deleted topic, no torrent)"""
+        url = self.site["url"].replace("{id}", number)
+        try:
+            page = self.get(url)[1].decode("utf-8", "replace")
+        except urllib.error.HTTPError as e:
+            if e.code not in (404, 410):
+                raise
+            page = ""
+
+        def find(what):
+            m = re.search(self.site["find"].get(what) or "(?!)", page, re.I)
+            return html.unescape(re.sub(r"<[^>]+>", "", m[1])).strip() if m else ""
+        link = find("torrent")
+        return find("title"), urllib.parse.urljoin(url, link) if link else "", find("poster")
+
+    def torrent(self, link):
+        """-> (hash, magnet link)"""
+        if not link.startswith("magnet:"):
+            return magnet(self.get(link)[1], self.site["name"])
+        h = re.search(r"btih:([0-9a-f]{40})(&|$)", link, re.I)
+        if not h:
+            raise Problem(self.site["name"] + " has a magnet link Follow can't read")
+        return h[1].lower(), re.sub(r"^.*?btih:[0-9a-f]{40}", "magnet:?xt=urn:btih:" + h[1].lower(), link, flags=re.I)
+
+
+def plugin(path, body=None, key=""):
+    q = urllib.request.Request(PLUGIN + path, None if body is None else json.dumps(body).encode(),
+                               {"Content-Type": "application/json", "X-Follow-Key": key})
+    with urllib.request.urlopen(q, timeout=60) as r:
+        return json.load(r)
+
+
+def read_json(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return {}
+
+
+def write_json(path, value):
+    fd = os.open(path + ".new", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(value, f)
+    os.replace(path + ".new", path)
+
+
+def check_site(asked, key):
+    id, name = asked["site"]["id"], asked["site"]["name"]
+    path, cookies = f"{STATE}/{id}.json", f"{STATE}/{id}.cookies"
+    state = read_json(path)
+    topics = {t: v for t, v in state.get("topics", {}).items() if t in asked["topics"]}
+    now = time.time()
+    due = [t for t in asked["topics"] if asked["force"] or now - topics.get(t, {}).get("tried", 0) >= EVERY]
+    if not due and not asked["verify"]:
+        return
+    creds = {k: asked[k] for k in ("username", "password")}
+    mark = hashlib.sha256(json.dumps(creds, sort_keys=True).encode()).hexdigest()
+    site, error, signed = Site(asked["site"], cookies), "", False
+
+    def sign_in():
+        nonlocal signed
+        if not creds.get("username"):
+            raise LoginProblem(f"No {name} login in the settings yet")
+        if state.get("refused") == mark and not asked["verify"]:      # don't keep trying a wrong password
+            raise LoginProblem(name + " did not accept the login; check it in the settings")
+        try:
+            site.sign_in(creds["username"], creds["password"])
+        except LoginProblem:
+            state["refused"] = mark
+            raise
+        signed = True
+        state["user"] = mark
+
+    try:
+        # first use, a new login, or a check asked for on the settings page
+        if site.login and (asked["verify"] or state.get("user") != mark):
+            site.jar.clear()
+            sign_in()
+        elif site.login and not os.path.exists(cookies):
+            sign_in()
+        for n, t in enumerate(due):
+            if n:
+                time.sleep(PAUSE)
+            seen = topics.setdefault(t, {})
+            seen["tried"] = now
+            try:
+                title, link, poster = site.topic(t)
+                if not link and site.login and not signed and not site.signed_in():
+                    sign_in()
+                    title, link, poster = site.topic(t)
+                if not link:
+                    raise Problem(f"The {name} topic has no torrent, or was deleted")
+                if seen.get("link") != link:
+                    h, m = site.torrent(link)
+                    seen.update(link=link, hash=h, magnet=m)
+                plugin("helper/result", {"site": id, "topic": t, "hash": seen["hash"], "magnet": seen["magnet"], "title": title,
+                                         "poster": poster}, key)
+            except LoginProblem:
+                raise
+            except Problem as e:
+                plugin("helper/result", {"site": id, "topic": t, "error": str(e)}, key)
+    except Problem as e:
+        error = str(e)
+    except (OSError, urllib.error.URLError) as e:
+        error = f"{name}: " + (f"HTTP {e.code}" if isinstance(e, urllib.error.HTTPError) else "no answer")
+    state["topics"] = topics
+    write_json(path, state)
+    plugin("helper/done", {"site": id, "error": error}, key)
+    print(f"{name}: {len(due)} checked" + (f", {error}" if error else ""))
+
+
+def run():
+    print("Feeds and APIs:", "checked" if plugin("tick", {})["checked"] else "not due yet")
+    with open(CREDS + "/key") as f:
+        key = f.read().strip()
+    for asked in plugin("helper/work", key=key)["sites"]:
+        check_site(asked, key)
+
+
+# ---- links from Telegram ----
+
+COMMAND = re.compile(r"/follow(@\w+)?(\s|$)", re.I)
+
+
+class Refused(Exception):
+    """Telegram's answer, without the address (it contains the token)."""
+    def __init__(self, code, why):
+        super().__init__(why)
+        self.code = code
+
+
+def telegram(token, method, **body):
+    q = urllib.request.Request(f"{TELEGRAM}/bot{token}/{method}", json.dumps(body).encode(), {"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(q, timeout=WAIT + 20) as r:
+            return json.load(r).get("result")
+    except urllib.error.HTTPError as e:
+        try:
+            why = json.load(e)["description"]
+        except (ValueError, KeyError):
+            why = f"HTTP {e.code}"
+        raise Refused(e.code, why) from None
+
+
+def ours(m, s):
+    return (s["chat"] in (str(m["chat"]["id"]), "@" + m["chat"].get("username", ""))
+            and (not s["topic"] or str(m.get("message_thread_id", "")) == s["topic"]))
+
+
+def on_message(m, s, key):
+    chat, text = m["chat"], m.get("text") or m.get("caption") or ""
+    if not ours(m, s) or m.get("from", {}).get("is_bot"):
+        return
+    hidden = [e["url"] for e in (m.get("entities") or []) + (m.get("caption_entities") or []) if e.get("url")]
+    whole = " ".join([text, *hidden])
+    # any link to a known site gets an answer, also one that can't be followed
+    if not re.search(rf"\b(?:{s['hosts']})/\S", whole, re.I) and not COMMAND.match(text):
+        return
+    error = ""
+    try:
+        plugin("link", {"text": whole}, key)
+    except urllib.error.HTTPError as e:
+        error = json.load(e).get("error", "") or f"HTTP {e.code}"
+    except OSError:
+        error = "Silo did not answer, send the link again later"
+    print("Link from Telegram:", error or "followed", flush=True)
+    here = {"chat_id": chat["id"]}
+    if not error:
+        try:
+            telegram(s["token"], "setMessageReaction", **here, message_id=m["message_id"], reaction=[{"type": "emoji", "emoji": "👍"}])
+            return
+        except Refused:          # reactions may be switched off in the group
+            pass
+    if m.get("is_topic_message"):
+        here["message_thread_id"] = m["message_thread_id"]
+    telegram(s["token"], "sendMessage", **here, parse_mode="HTML", reply_parameters={"message_id": m["message_id"], "allow_sending_without_reply": True},
+             text="⚠️ <b>Not added</b>\n" + html.escape(error, False) if error else "👍 <b>Following</b>")
+
+
+def listen():
+    with open(CREDS + "/key") as f:
+        key = f.read().strip()
+    current = stopped = None          # settings in use / settings Telegram refused
+    offset = failures = 0
+    while True:
+        try:
+            s = plugin("telegram/bot", key=key)
+        except OSError:               # Silo or the plugin is restarting
+            time.sleep(REST)
+            continue
+        mark = (s["token"], s["saved"])
+        if not s["listen"] or mark == stopped:
+            current = None
+            time.sleep(REST)
+            continue
+        try:
+            if mark != current:
+                me = telegram(s["token"], "getMe")
+                state = {"bot": me["username"], "all": me.get("can_read_all_group_messages", False)}
+                offset = 0
+            updates = telegram(s["token"], "getUpdates", offset=offset, timeout=WAIT if mark == current else 0, allowed_updates=["message"])
+            if mark != current or failures > 2:
+                plugin("telegram/bot", state, key)
+                print("Listening as @" + state["bot"], flush=True)
+            current, failures = mark, 0
+            for u in updates:
+                offset = u["update_id"] + 1
+                try:
+                    if "message" in u:
+                        on_message(u["message"], s, key)
+                except Exception as e:      # never stop on, or repeat, a single message
+                    print("Message skipped:", e if isinstance(e, Refused) else type(e).__name__, flush=True)
+        except (Refused, OSError, ValueError) as e:
+            failures += 1
+            code = getattr(e, "code", 0)
+            final = code in (401, 404) or code == 409 and failures > 2     # 409 also follows a restart, for some seconds
+            if final or failures == 3:
+                why = ("This bot is already used by another program. Please make a separate bot for Follow in @BotFather" if code == 409
+                       else f"Telegram: {e}" if isinstance(e, Refused) else "Telegram: no answer")
+                print(why, flush=True)
+                try:
+                    plugin("telegram/bot", {"error": why}, key)
+                except OSError:
+                    pass
+            if final:
+                stopped, failures = mark, 0
+            time.sleep(REST)
+
+
+if __name__ == "__main__":
+    listen() if sys.argv[1:] == ["listen"] else run()

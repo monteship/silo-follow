@@ -1,0 +1,61 @@
+# Follow
+
+A plugin for [Silo](https://github.com/YouROK/TorrServer) (the successor of TorrServer) that keeps a series up to date.
+Uploaders add new episodes by replacing the torrent of the same topic; Follow notices and swaps the torrent in your library.
+Title, poster, category and watched marks stay.
+
+- **Add a series by its link**: on the Follow page, or by posting it in a Telegram topic.
+- **Sites**: RuTracker, Toloka, AniLiberty. Each is one entry in [`follow/sites.json`](follow/sites.json); see [SITES.md](SITES.md) to add one.
+- **Safe swap**: the old torrent goes only when the new one has its file list and nobody is watching (12 h at most).
+- **Telegram message** when new episodes can be played.
+- Every Silo account follows its own series; only the owner sees the settings.
+
+## Parts
+
+| | |
+|---|---|
+| `follow/` | the plugin: `service.js` (the work), `sites.json` (the sites), `index.html` + `js/app.js` (the page) |
+| `helper/silo-follow` | a Python script without dependencies. Silo plugins have no timers and can't read binary files, so it wakes the plugin every 5 minutes, reads the sites with `.torrent` downloads, and listens to the Telegram bot |
+| `helper/*.service`, `*.timer` | run the helper with systemd |
+| `test/` | end-to-end tests on throw-away Silos with stand-ins for all sites |
+| `build.py` | packs the plugin into `dist/follow-<version>.zip` |
+
+## Install
+
+Silo is expected in `/opt/silo`, running as user `silo` on port 8090 of the same machine. Otherwise change the paths in
+`helper/silo-follow.service` and set `SILO_URL` (default `http://127.0.0.1:8090`) in both services.
+
+1. Run `python3 build.py` and upload the zip in Silo: admin → Plugins → Manual install.
+2. On the machine with Silo, as root, in this folder:
+
+   ```sh
+   install -m 755 helper/silo-follow /usr/local/bin/
+   install -m 644 helper/*.service helper/*.timer /etc/systemd/system/
+   install -d -m 700 /etc/silo-follow
+   (umask 077; openssl rand -hex 32 > /etc/silo-follow/key)
+   systemctl daemon-reload
+   systemctl enable --now silo-follow.timer silo-follow-bot.service
+   ```
+3. Open Follow in Silo and fill in the Toloka login and the Telegram bot, if you want them.
+
+The key lets the plugin recognise its helper, and encrypts the saved login and token in Silo's database. Without the key
+they have to be entered again.
+
+## Update
+
+Raise `version` in `follow/info.yaml`, run the tests, build and upload. When `helper/` changed, install those files again and
+restart `silo-follow-bot.service`.
+
+## Tests
+
+```sh
+sh test/run.sh                  # on the machine with Silo
+sh test/run.sh ssh myserver     # from elsewhere
+```
+
+About a minute. They start their own Silos on ports 8101–8116 and leave the real one alone. They need internet access: two
+small Creative Commons films are fetched as real torrents.
+
+## Status
+
+`GET /plugins/follow/api/health` (no sign-in, only counts and error texts) answers `{"status": "OK", …}` or `"Problem"`.

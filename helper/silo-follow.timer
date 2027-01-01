@@ -1,0 +1,9 @@
+[Unit]
+Description=Silo "Follow" plugin: every 5 minutes (each site limits itself: feeds and APIs 30 min, pages 1 hour)
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=5min
+
+[Install]
+WantedBy=timers.target

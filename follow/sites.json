@@ -1,0 +1,85 @@
+{
+  "rutracker": {
+    "name": "RuTracker",
+    "hosts": "rutracker\\.(?:org|net|nl|cc)",
+    "link": "/forum/viewtopic\\.php\\?(?:\\S*&)?t=(\\d+)",
+    "example": "rutracker.org/forum/viewtopic.php?t=…",
+    "page": "https://rutracker.org/forum/viewtopic.php?t={id}",
+    "note": "the topic must have been updated recently, usually within the last weeks.",
+    "posters": "https://api.tvmaze.com/search/shows?q={name}",
+    "read": "feed",
+    "url": "https://feed.rutracker.cc/atom/f/{section}.atom",
+    "section": {
+      "link": "viewforum\\.php\\?(?:\\S*&)?f=(\\d+)",
+      "example": "https://rutracker.org/forum/viewforum.php?f=…",
+      "all": "0",
+      "search": [
+        1803, 1171, 842, 1106,
+        266, 1669, 235, 193, 2393, 242, 1459, 625, 1102, 1690, 819, 1288, 173, 387, 825, 1949, 1214, 1248, 489, 1463, 1120, 721, 1531, 2366, 119, 189,
+        820, 1242, 915, 717, 1939, 2412, 704, 1301, 325, 534, 694, 594, 607, 781, 1574, 1539,
+        81, 9, 812, 920,
+        1105, 1389, 1391, 2491, 2544, 1277, 599,
+        1460, 498, 815, 2343, 930, 84, 209, 208, 2365, 484, 539,
+        2164, 2110, 2166, 1278, 1281, 979, 2169, 2163, 2323, 314, 939, 1959,
+        313, 1457, 252, 1950, 2198, 718, 312, 1940, 22, 7, 2199, 2201, 272, 187, 934
+      ]
+    },
+    "entry": {
+      "split": "<entry>",
+      "id": "viewtopic\\.php\\?t=(\\d+)",
+      "magnet": "href=\"(magnet:\\?[^\"]+)\"",
+      "title": "<title>(?:\\[Обновлено\\]\\s*)?([\\s\\S]*?)</title>",
+      "section": "<category term=\"f-(\\d+)\""
+    }
+  },
+
+  "toloka": {
+    "name": "Toloka",
+    "hosts": "toloka\\.to",
+    "link": "/t(\\d+)",
+    "example": "toloka.to/t…",
+    "page": "https://toloka.to/t{id}",
+    "read": "page",
+    "url": "https://toloka.to/t{id}",
+    "find": {
+      "torrent": "href=\"/?(download\\.php\\?id=\\d+[^\"]*)\"",
+      "title": "<h1[^>]*>([\\s\\S]*?)</h1>",
+      "poster": "<meta property=\"og:image\" content=\"(https://[^\"]+)\""
+    },
+    "login": {
+      "note": "Your toloka.to account. Torrents there are visible only when signed in.",
+      "url": "https://toloka.to/login.php",
+      "user": "username",
+      "password": "password",
+      "fields": { "autologin": "on", "ssl": "on", "redirect": "", "login": "Вхід" },
+      "check": "https://toloka.to/privmsg.php?folder=inbox",
+      "guest": "login.php"
+    }
+  },
+
+  "aniliberty": {
+    "name": "AniLiberty",
+    "hosts": "anilib(?:erty|ria)\\.top",
+    "link": "/(?:anime/releases|api/v1/anime/torrents/rss)/(?:release/)?([a-z0-9-]+)",
+    "example": "aniliberty.top/anime/releases/release/…",
+    "page": "https://aniliberty.top/anime/releases/release/{id}",
+    "note": "the release page or its RSS link. The best version is taken, highest resolution and bitrate.",
+    "read": "api",
+    "url": "https://aniliberty.top/api/v1/anime/releases/{id}?include=id,name,poster,torrents",
+    "fields": {
+      "id": "id",
+      "title": ["name.main", "name.english"],
+      "poster": "poster.src",
+      "versions": "torrents"
+    },
+    "version": {
+      "hash": "hash",
+      "magnet": "magnet",
+      "quality": "quality.value",
+      "codec": "codec.label",
+      "made": "created_at",
+      "episodes": "description",
+      "size": "size"
+    }
+  }
+}

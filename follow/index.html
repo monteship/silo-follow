@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Follow - Silo</title>
+    <link rel="icon" type="image/svg+xml" href="/img/favicon.svg">
+    <link rel="stylesheet" href="/css/style.css">
+    <style>
+        .page-wrap { display: flex; justify-content: center; padding: 24px 32px; min-height: 100vh; }
+        .page-inner { width: 100%; max-width: 800px; }
+        .panel { max-width: 100%; }
+        .panel .hint { color: var(--silo-text-muted); }
+        .panel .bad { color: var(--silo-danger); }
+        .head { display: flex; gap: 8px 12px; align-items: center; justify-content: space-between; margin-bottom: 16px; }
+        .panel .head h2, .head h3 { margin: 0; }
+        .head h3 { font-size: 14px; }
+        .head .hint { text-align: right; }
+        .group { border-top: 1px solid var(--silo-border); padding: 16px 0 20px; }
+        .fields { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+        .wide { grid-column: 1 / -1; }
+        .label { display: flex; align-items: center; gap: 2px; min-height: 28px; font-size: 13px; }
+        .check { gap: 8px; }
+        .check .info { margin-left: -6px; }
+        .info { width: 28px; height: 28px; padding: 0; border: 0; background: none; color: var(--silo-text-muted); cursor: pointer; display: grid; place-items: center; border-radius: 50%; }
+        .info:hover, .info[aria-expanded="true"] { color: var(--silo-amber); }
+        .info:focus-visible { outline: 2px solid var(--silo-amber); outline-offset: -2px; }
+        .info svg { width: 15px; height: 15px; }
+        #tip { position: absolute; z-index: 50; max-width: min(320px, calc(100vw - 24px)); padding: 10px 12px; background: var(--silo-surface-hover); border: 1px solid var(--silo-border-strong); border-radius: 6px; box-shadow: 0 6px 20px rgba(0, 0, 0, .45); font-size: 13px; line-height: 1.5; white-space: pre-line; }
+        .sub { display: flex; gap: 12px; align-items: center; padding: 12px 0; border-top: 1px solid var(--silo-border); }
+        .sub:last-child { padding-bottom: 0; }
+        .sub > div { flex: 1; min-width: 0; }
+        .sub a { color: inherit; overflow-wrap: anywhere; }
+        .sub .hint { margin: 4px 0 0; }
+        #run { margin: 0 0 12px; }
+        .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+        [hidden] { display: none !important; }
+        @media (max-width: 767px) { .page-wrap { padding: 12px; } }
+        @media (max-width: 599px) { .fields { grid-template-columns: 1fr; gap: 12px; } .input { font-size: 16px; } }
+    </style>
+</head>
+<body>
+<div class="page-wrap"><div class="page-inner">
+    <header class="topbar">
+        <h1>Follow</h1>
+        <a href="/" class="btn btn-secondary btn-sm">Back</a>
+    </header>
+
+    <section class="panel">
+        <div class="head">
+            <h2>Followed series</h2>
+            <button class="btn btn-secondary btn-sm" id="check" type="button">Check now</button>
+        </div>
+        <p class="hint" id="run"></p>
+        <div id="subs"></div>
+    </section>
+
+    <form class="panel" id="form">
+        <div class="head"><h2>Add a series</h2></div>
+        <div class="fields">
+            <div class="wide">
+                <div class="label"><label for="topic">Topic link</label>
+                    <button class="info" type="button" id="topic_tip"></button></div>
+                <input class="input" id="topic" type="url" required placeholder="https://toloka.to/t…">
+            </div>
+            <div class="wide" id="section_field" hidden>
+                <div class="label"><label for="section">Section link</label>
+                    <button class="info" type="button" data-tip="Only needed when Follow does not find the topic by itself: the link of the forum section it is in."></button></div>
+                <input class="input" id="section">
+            </div>
+            <div class="wide" id="hash_field" hidden>
+                <div class="label"><label for="hash">Torrent</label>
+                    <button class="info" type="button" data-tip="If this series is already in Silo, pick it here so it isn't added twice."></button></div>
+                <select class="input" id="hash"></select>
+            </div>
+        </div>
+        <div class="actions"><button class="btn" type="submit">Follow</button></div>
+    </form>
+
+    <form class="panel" id="settings" hidden autocomplete="off">
+        <div class="head"><h2>Settings</h2></div>
+
+        <div id="logins"></div>
+
+        <section class="group">
+            <div class="head"><h3>Telegram</h3><span class="hint" id="tg_state"></span></div>
+            <div class="fields">
+                <div>
+                    <div class="label"><label for="tg_token">Bot token</label>
+                        <button class="info" type="button" data-tip="1. Send /newbot to @BotFather and copy the token. Use the bot only for Follow.
+2. Send /setprivacy, pick the bot, choose Disable.
+3. Add the bot to your group.
+
+Stored encrypted and never shown again. Leave empty to keep the saved one."></button></div>
+                    <input class="input" id="tg_token" type="password" autocomplete="new-password">
+                </div>
+                <div>
+                    <div class="label"><label for="tg_chat">Chat ID</label>
+                        <button class="info" type="button" data-tip="chat or chat/topic, for example
+-1001234567890
+-1001234567890/15
+
+To find them, copy the link of a message in the topic: t.me/c/1234567890/15/99 is -1001234567890/15."></button></div>
+                    <input class="input" id="tg_chat" autocomplete="off" spellcheck="false" placeholder="-1001234567890/15">
+                </div>
+                <div class="wide label check">
+                    <input id="tg_listen" type="checkbox"><label for="tg_listen">Add series from links sent there</label>
+                    <button class="info" type="button" data-tip="Send a topic link to this chat and the series is followed. The bot answers 👍 or says what went wrong."></button>
+                </div>
+            </div>
+        </section>
+
+        <div class="actions">
+            <button class="btn" type="submit">Save</button>
+            <button class="btn btn-secondary" id="tg_test" type="button">Send test message</button>
+        </div>
+    </form>
+</div></div>
+<template id="login">
+        <section class="group">
+            <div class="head"><h3></h3><span class="hint state"></span></div>
+            <div class="fields">
+                <div>
+                    <div class="label"><label>Username</label>
+                        <button class="info" type="button"></button></div>
+                    <input class="input" name="user" autocomplete="off" autocapitalize="off" spellcheck="false">
+                </div>
+                <div>
+                    <div class="label"><label>Password</label>
+                        <button class="info" type="button" data-tip="Stored encrypted and never shown again. Leave empty to keep the saved one."></button></div>
+                    <input class="input" name="pass" type="password" autocomplete="new-password">
+                </div>
+            </div>
+        </section>
+</template>
+<div id="tip" role="status" hidden></div>
+<div id="toast-root" class="toast-root"></div>
+<script src="/plugins/follow/js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,14 @@
+[Unit]
+Description=Silo "Follow" plugin: follow topic links posted in Telegram
+After=silo.service network-online.target
+Wants=network-online.target
+
+[Service]
+DynamicUser=yes
+LoadCredential=key:/etc/silo-follow/key
+ExecStart=/usr/local/bin/silo-follow listen
+Restart=always
+RestartSec=15
+
+[Install]
+WantedBy=multi-user.target

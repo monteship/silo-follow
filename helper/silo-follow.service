@@ -1,0 +1,13 @@
+[Unit]
+Description=Silo "Follow" plugin: check for new episodes
+After=silo.service network-online.target
+
+[Service]
+Type=oneshot
+DynamicUser=yes
+StateDirectory=silo-follow
+LoadCredential=key:/etc/silo-follow/key
+# The plugin knows the helper by this key; copied as root each time, so reinstalling the plugin is enough
+ExecStartPre=+/usr/bin/install -o silo -g silo -m 600 /etc/silo-follow/key /opt/silo/plugins/follow/helper.key
+ExecStart=/usr/local/bin/silo-follow
+TimeoutStartSec=5min
