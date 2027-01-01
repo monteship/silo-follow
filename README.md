@@ -12,6 +12,10 @@ Title, poster, category and watched marks stay.
 - **Telegram message** when new episodes can be played.
 - Every Silo account follows its own series; only the owner sees the settings.
 
+In Telegram (an example): post a link, get a 👍, then a message when it can be played and after every update.
+
+<img src="docs/telegram.png" width="600" alt="A link posted in Telegram, answered with a thumbs up, then the messages Added to Silo and Series updated">
+
 ## Parts
 
 | | |
