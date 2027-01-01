@@ -25,8 +25,10 @@ Title, poster, category and watched marks stay.
 Silo is expected in `/opt/silo`, running as user `silo` on port 8090 of the same machine. Otherwise change the paths in
 `helper/silo-follow.service` and set `SILO_URL` (default `http://127.0.0.1:8090`) in both services.
 
-1. Run `python3 build.py` and upload the zip in Silo: admin → Plugins → Manual install.
-2. On the machine with Silo, as root, in this folder:
+1. In Silo open admin → Plugins → Manual install and use one of:
+   - **Install from URL**: `https://github.com/monteship/silo-follow/releases/latest/download/follow.zip`
+   - **Upload plugin**: the same file, downloaded from the [latest release](https://github.com/monteship/silo-follow/releases/latest)
+2. Install the helper: on the machine with Silo, as root, in a copy of this repository:
 
    ```sh
    install -m 755 helper/silo-follow /usr/local/bin/
@@ -43,8 +45,14 @@ they have to be entered again.
 
 ## Update
 
-Raise `version` in `follow/info.yaml`, run the tests, build and upload. When `helper/` changed, install those files again and
-restart `silo-follow-bot.service`.
+Install the new zip the same way; Silo asks whether to update. If the release notes say that the helper changed, install
+the files from `helper/` again and restart `silo-follow-bot.service`. An update removes the plugin's copy of the key; the
+timer puts it back within 5 minutes.
+
+## Release
+
+Raise `version` in `follow/info.yaml`, run the tests, commit and push. Then run `python3 build.py`, and attach the zip to a
+new release **as `follow.zip`**, so that the link above always gives the newest version.
 
 ## Tests
 
@@ -59,3 +67,7 @@ small Creative Commons films are fetched as real torrents.
 ## Status
 
 `GET /plugins/follow/api/health` (no sign-in, only counts and error texts) answers `{"status": "OK", …}` or `"Problem"`.
+
+## License
+
+[MIT](LICENSE)
