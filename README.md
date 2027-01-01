@@ -51,8 +51,13 @@ timer puts it back within 5 minutes.
 
 ## Release
 
-Raise `version` in `follow/info.yaml`, run the tests, commit and push. Then run `python3 build.py`, and attach the zip to a
-new release **as `follow.zip`**, so that the link above always gives the newest version.
+Raise `version` in `follow/info.yaml`, run the tests, commit and push. Then push a tag with the same version:
+
+```sh
+git tag v1.2.1 && git push origin v1.2.1
+```
+
+GitHub builds `follow.zip` and publishes the release; the link above then gives the new version.
 
 ## Tests
 

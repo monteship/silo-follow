@@ -1,0 +1,31 @@
+# A pushed tag like v1.2.1 builds follow.zip and publishes it as a release.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build follow.zip
+        run: |
+          node --check follow/service.js
+          python3 build.py
+          cp "dist/follow-${GITHUB_REF_NAME#v}.zip" follow.zip   # fails when the tag is not the version in info.yaml
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > notes.md << END
+          **Install or update** in Silo: admin → Plugins → Manual install
+          - **Install from URL**: \`https://github.com/$GITHUB_REPOSITORY/releases/latest/download/follow.zip\`
+          - or download \`follow.zip\` below and use **Upload plugin**
+
+          New here? The helper is needed too, see [Install](https://github.com/$GITHUB_REPOSITORY#install).
+          END
+          gh release create "$GITHUB_REF_NAME" follow.zip --verify-tag --title "Follow ${GITHUB_REF_NAME#v}" --notes-file notes.md --generate-notes
