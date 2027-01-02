@@ -32,7 +32,7 @@ Each site is one entry in [`follow/sites.json`](follow/sites.json); see [SITES.m
 
 Optional. Post a link, get a 👍, then a message when it can be played, after every update and when the season is complete (an example):
 
-<img src="docs/telegram.png" width="600" alt="A link posted in Telegram, answered with a thumbs up, then the messages Added to Silo, Series updated with the question how many episodes there will be, and Season complete">
+<img src="docs/telegram.png" width="600" alt="A link posted in Telegram, answered with a thumbs up, then the messages Added to Silo, Series updated with the question how many episodes there will be, and Season complete; a second link to a finished series is answered with Added to Silo, season complete">
 
 1. Send `/newbot` to `@BotFather` and copy the token. Use this bot only for Follow: two programs can't read the same bot's messages.
 2. Send `/setprivacy` to `@BotFather`, pick the bot and choose Disable. Otherwise it sees only `/follow <link>`.
