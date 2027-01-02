@@ -23,6 +23,7 @@ from silo import (
     helper_env,
     lib,
     ok,
+    remove,
     sites,
     state,
     stop_following,
@@ -672,4 +673,42 @@ def posters():
     )
 
 
-PARTS = [settings, rutracker, toloka_site, links, bot, aniliberty, extra, posters]
+def gone():
+    """Torrents the user removes from Silo."""
+    use_key()
+    feed["hash"] = OLD
+    LINK = "https://rutracker.org/forum/viewtopic.php?t=123"
+    c, r = follow(LINK, section="189")
+    ok("followed", c == 200 and set(lib()) == {OLD}, (c, r))
+    c, r = remove(OLD)
+    ok("removed from Silo", c == 200 and not lib(), (c, r))
+    tick()
+    ok("first look: still followed, no error, not added again", len(subs()) == 1 and not subs()[0]["error"] and not lib(), subs())
+    h = health()
+    ok("health stays OK", h["status"] == "OK" and h["failed"] == 0, h)
+    add(OLD)
+    tick()
+    time.sleep(7)
+    tick()
+    ok("added again in time: stays followed", len(subs()) == 1 and not subs()[0]["gone"], subs())
+    feed["hash"] = NEW
+    tick()
+    ok("new version on its way", (subs()[0]["pending"] or {}).get("hash") == NEW and set(lib()) == {OLD, NEW}, subs())
+    remove(OLD)
+    tick()
+    s = subs()
+    ok("old one removed meanwhile: the new one is followed", s[0]["hash"] == NEW and not s[0]["pending"] and set(lib()) == {NEW}, s)
+    add(OLD)
+    follow("https://toloka.to/t77", hash=OLD)
+    remove(NEW)
+    tick()
+    time.sleep(7)
+    tick()
+    s = subs()
+    ok("gone for good: no longer followed, the other one is", len(s) == 1 and s[0]["tracker"] == "toloka", s)
+    ok("its torrent is untouched", set(lib()) == {OLD}, set(lib()))
+    c, r = follow(LINK, section="189")
+    ok("can be followed again", c == 200 and set(lib()) == {OLD, NEW}, (c, r))
+
+
+PARTS = [settings, rutracker, toloka_site, links, bot, aniliberty, extra, posters, gone]

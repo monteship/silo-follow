@@ -9,6 +9,7 @@ Title, poster, category and watched marks stay.
 - **Add a series by its link**: on the Follow page, or by posting it in a Telegram topic.
 - **Sites**: RuTracker, Toloka, AniLiberty. Each is one entry in [`follow/sites.json`](follow/sites.json); see [SITES.md](SITES.md) to add one.
 - **Safe swap**: the old torrent goes only when the new one has its file list and nobody is watching (12 h at most).
+- **Removed from Silo = no longer followed**: delete a torrent in Silo and Follow forgets its series about 10 minutes later.
 - **Telegram message** when new episodes can be played.
 - Every Silo account follows its own series; only the owner sees the settings.
 
@@ -62,7 +63,7 @@ timer puts it back within 5 minutes.
 Raise `version` in `follow/info.yaml`, run the tests, commit and push. Then push a tag with the same version:
 
 ```sh
-git tag v1.2.1 && git push origin v1.2.1
+git tag v1.3.0 && git push origin v1.3.0
 ```
 
 GitHub builds `follow.zip` and publishes the release; the link above then gives the new version.

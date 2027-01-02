@@ -17,6 +17,7 @@ var TELEGRAM = "https://api.telegram.org";
 var FEED_EVERY = 30 * 60;      // seconds between checks of feeds and APIs
 var MANUAL_EVERY = 60;         // the same for the "Check now" button
 var IDLE_LIMIT = 12 * 3600;    // remove the old torrent after this even if it is still loaded
+var GONE_AFTER = 10 * 60;      // stop following when the torrent has been missing from the library this long
 var STALE_AFTER = 2 * 3600;    // health is "not OK" without a good check for this long
 var SEARCH_LIMIT = 40;         // seconds to look for a topic in the section feeds (usually 10 at most)
 var HELPER_STALE = 3 * 3600;   // the helper reads each page every hour
@@ -454,14 +455,38 @@ function continueSwap(sub) {
     console.log("[Follow] topic " + sub.topic + ": now " + sub.hash + ", " + ids.length + " watched marks kept");
 }
 
-function mustBeInLibrary(sub) {
-    if (!inLibrary(sub.user_id, sub.hash)) throw new Error("The followed torrent is no longer in Silo");
+// Removed from Silo by the user: no longer followed. Not at the first look, so adding it again keeps it followed.
+// Removed while its new version is already there: that one is followed instead. Torrents are never touched here.
+function dropGone() {
+    var subs = load("subs", []), changed = false;
+    var kept = subs.filter(function(sub) {
+        if (!sub.hash) return true;
+        if (inLibrary(sub.user_id, sub.hash)) {
+            if (sub.gone) { sub.gone = 0; changed = true; }
+            return true;
+        }
+        changed = true;
+        var p = sub.pending;
+        if (p && inLibrary(sub.user_id, p.hash)) {
+            sub.hash = p.hash;
+            sub.first = p.ready ? "" : p.magnet;
+            sub.pending = null;
+            sub.updated = now();
+            sub.gone = 0;
+            return true;
+        }
+        sub.error = "";
+        if (!sub.gone) sub.gone = now();
+        if (now() - sub.gone < GONE_AFTER) return true;
+        console.log("[Follow] topic " + sub.topic + ": torrent removed from Silo, no longer followed");
+        return false;
+    });
+    if (changed) save("subs", kept);
 }
 
 // entry: what the site has now, { hash, magnet, title, section, poster }, or nothing if the topic was not seen
 function step(sub, entry) {
-    if (sub.hash) mustBeInLibrary(sub);
-    if (!entry) return;
+    if (!entry || (sub.hash && !inLibrary(sub.user_id, sub.hash))) return;      // gone: see dropGone
     if (entry.title) sub.title = entry.title;
     if (entry.section) sub.section = entry.section;
     findPoster(sub, entry);
@@ -518,9 +543,9 @@ function checkSites() {
 
 function tick(minAge) {
     var run = setRun({ tick: now() });
+    dropGone();
     each(function(sub) {
-        if (!sub.pending && !sub.first) return false;
-        mustBeInLibrary(sub);
+        if ((!sub.pending && !sub.first) || !inLibrary(sub.user_id, sub.hash)) return false;
         if (sub.pending) continueSwap(sub); else continueFirst(sub);
     });
     try { sendQueue(); } catch (e) { console.log("[Follow] Telegram: " + msg(e)); }

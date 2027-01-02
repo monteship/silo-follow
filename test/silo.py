@@ -43,14 +43,14 @@ def until(f, seconds):
     return False
 
 
-def call(path, body=None, auth=True, token=None, raw=None, ctype="application/json"):
+def call(path, body=None, auth=True, token=None, raw=None, ctype="application/json", method=None):
     """-> (status, answer)"""
     data = raw if raw is not None else None if body is None else json.dumps(body).encode()
     headers = {"Content-Type": ctype}
     if auth and state["token"]:
         headers["Authorization"] = "Bearer " + (token or state["token"])
     try:
-        with urllib.request.urlopen(urllib.request.Request(state["url"] + path, data, headers), timeout=30) as r:
+        with urllib.request.urlopen(urllib.request.Request(state["url"] + path, data, headers, method=method), timeout=30) as r:
             code, text = r.status, r.read().decode()
     except urllib.error.HTTPError as e:
         code, text = e.code, e.read().decode()
@@ -74,6 +74,11 @@ def post_form(path, fields, file=None):
 def add(h, **fields):
     """Add a torrent the way Silo's own page does."""
     return post_form("/api/torrents", {"link": mag(h), **fields})
+
+
+def remove(h):
+    """Remove a torrent the way Silo's own page does."""
+    return call("/api/torrents/" + h, method="DELETE")
 
 
 def lib():
@@ -137,6 +142,7 @@ def build(extra_sites):
         "https://api.telegram.org": state["web"],
         "FEED_EVERY = 30 * 60": "FEED_EVERY = 0",
         "IDLE_LIMIT = 12 * 3600": "IDLE_LIMIT = 15",
+        "GONE_AFTER = 10 * 60": "GONE_AFTER = 6",
     }.items():
         assert a in code, a
         code = code.replace(a, b)
