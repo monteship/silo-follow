@@ -4,7 +4,7 @@ A plugin for [Silo](https://github.com/YouROK/TorrServer/tree/silo) (the success
 Uploaders add new episodes by replacing the torrent of the same topic; Follow notices and swaps the torrent in your library.
 Title, poster, category and watched marks stay, even when the uploader renames the files.
 
-![The Follow page: followed series and a field to add one by its link](docs/series.png)
+![The Follow page: followed series with their episode counts, and a field to add one by its link](docs/series.png)
 
 - **Add a series by its link**: on the Follow page, or by posting it in a Telegram chat.
 - **Safe swap**: the old torrent goes only when the new one has its file list and nobody is watching (12 h at most).
@@ -30,9 +30,9 @@ Each site is one entry in [`follow/sites.json`](follow/sites.json); see [SITES.m
 
 ## Telegram
 
-Optional. Post a link, get a 👍, then a message when it can be played and after every update (an example):
+Optional. Post a link, get a 👍, then a message when it can be played, after every update and when the season is complete (an example):
 
-<img src="docs/telegram.png" width="600" alt="A link posted in Telegram, answered with a thumbs up, then the messages Added to Silo and Series updated">
+<img src="docs/telegram.png" width="600" alt="A link posted in Telegram, answered with a thumbs up, then the messages Added to Silo, Series updated with the question how many episodes there will be, and Season complete">
 
 1. Send `/newbot` to `@BotFather` and copy the token. Use this bot only for Follow: two programs can't read the same bot's messages.
 2. Send `/setprivacy` to `@BotFather`, pick the bot and choose Disable. Otherwise it sees only `/follow <link>`.
