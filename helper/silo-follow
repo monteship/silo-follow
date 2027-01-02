@@ -2,7 +2,8 @@
 """Helper of the Silo plugin "Follow" (run by silo-follow.timer, every 5 min).
 
 Wakes the plugin (feeds, APIs, swaps, Telegram), then reads the pages of followed topics, each at most once an hour.
-"silo-follow listen" (silo-follow-bot.service, always on) follows topic links posted in the Telegram topic.
+"silo-follow listen" (silo-follow-bot.service, always on) follows topic links posted in the Telegram topic, and passes
+on the answers to "How many episodes will there be?".
 
 Silo plugins have no timers and damage binary data, so sites with .torrent downloads are read here: open the topic's
 page (signed in if the site needs it), fetch the .torrent when its link changed, and hand the plugin a magnet made
@@ -249,9 +250,47 @@ def ours(m, s):
             and (not s["topic"] or str(m.get("message_thread_id", "")) == s["topic"]))
 
 
+def answer(body, key):
+    """Number of episodes, from a button or a reply -> (HTTP status, what to tell)"""
+    try:
+        return 200, plugin("telegram/answer", body, key)["text"]
+    except urllib.error.HTTPError as e:
+        return e.code, json.load(e).get("error", "") or f"HTTP {e.code}"
+    except OSError:
+        return 0, "Silo did not answer, try again later"
+
+
+def on_button(q, s, key):
+    m, data = q.get("message") or {}, re.fullmatch(r"total:(\d+):(\d+)", q.get("data") or "")
+    if not data or "chat" not in m or not ours(m, s):
+        return
+    code, say = answer({"ask": int(data[1]), "total": int(data[2])}, key)
+    print("Button from Telegram:", say, flush=True)
+    try:
+        telegram(s["token"], "answerCallbackQuery", callback_query_id=q["id"], text=say, show_alert=code != 200)
+    except Refused:          # too late to answer; the number is saved all the same
+        pass
+    if code != 200:
+        return
+    # mark the choice; the buttons stay, so a wrong tap can be corrected
+    rows = [[{"text": ("✓ " if b.get("callback_data") == q["data"] else "") + b["text"].removeprefix("✓ "), "callback_data": b.get("callback_data")}
+             for b in row] for row in m.get("reply_markup", {}).get("inline_keyboard", [])]
+    try:
+        telegram(s["token"], "editMessageReplyMarkup", chat_id=m["chat"]["id"], message_id=m["message_id"], reply_markup={"inline_keyboard": rows})
+    except Refused:          # the same button twice: nothing to change
+        pass
+
+
 def on_message(m, s, key):
-    chat, text = m["chat"], m.get("text") or m.get("caption") or ""
+    text = m.get("text") or m.get("caption") or ""
     if not ours(m, s) or m.get("from", {}).get("is_bot"):
+        return
+    asked = m.get("reply_to_message") or {}
+    if re.fullmatch(r"\s*\d{1,4}\s*", text) and asked.get("from", {}).get("is_bot"):
+        code, say = answer({"message": asked["message_id"], "total": int(text)}, key)
+        if code != 404:      # 404: a reply to some other message
+            print("Number from Telegram:", say, flush=True)
+            reply(m, s, say if code != 200 else "", "Not saved", "👍 <b>Saved</b>")
         return
     hidden = [e["url"] for e in (m.get("entities") or []) + (m.get("caption_entities") or []) if e.get("url")]
     whole = " ".join([text, *hidden])
@@ -266,7 +305,12 @@ def on_message(m, s, key):
     except OSError:
         error = "Silo did not answer, send the link again later"
     print("Link from Telegram:", error or "followed", flush=True)
-    here = {"chat_id": chat["id"]}
+    reply(m, s, error, "Not added", "👍 <b>Following</b>")
+
+
+def reply(m, s, error, failed, done):
+    """👍 on the message, or a reply that says what is wrong"""
+    here = {"chat_id": m["chat"]["id"]}
     if not error:
         try:
             telegram(s["token"], "setMessageReaction", **here, message_id=m["message_id"], reaction=[{"type": "emoji", "emoji": "👍"}])
@@ -276,7 +320,7 @@ def on_message(m, s, key):
     if m.get("is_topic_message"):
         here["message_thread_id"] = m["message_thread_id"]
     telegram(s["token"], "sendMessage", **here, parse_mode="HTML", reply_parameters={"message_id": m["message_id"], "allow_sending_without_reply": True},
-             text="⚠️ <b>Not added</b>\n" + html.escape(error, False) if error else "👍 <b>Following</b>")
+             text=f"⚠️ <b>{failed}</b>\n" + html.escape(error, False) if error else done)
 
 
 def listen():
@@ -298,9 +342,9 @@ def listen():
         try:
             if mark != current:
                 me = telegram(s["token"], "getMe")
-                state = {"bot": me["username"], "all": me.get("can_read_all_group_messages", False)}
+                state = {"bot": me["username"], "all": me.get("can_read_all_group_messages", False), "asks": True}
                 offset = 0
-            updates = telegram(s["token"], "getUpdates", offset=offset, timeout=WAIT if mark == current else 0, allowed_updates=["message"])
+            updates = telegram(s["token"], "getUpdates", offset=offset, timeout=WAIT if mark == current else 0, allowed_updates=["message", "callback_query"])
             if mark != current or failures > 2:
                 plugin("telegram/bot", state, key)
                 print("Listening as @" + state["bot"], flush=True)
@@ -310,6 +354,8 @@ def listen():
                 try:
                     if "message" in u:
                         on_message(u["message"], s, key)
+                    elif "callback_query" in u:
+                        on_button(u["callback_query"], s, key)
                 except Exception as e:      # never stop on, or repeat, a single message
                     print("Message skipped:", e if isinstance(e, Refused) else type(e).__name__, flush=True)
         except (Refused, OSError, ValueError) as e:

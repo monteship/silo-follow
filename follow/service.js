@@ -18,6 +18,7 @@ var FEED_EVERY = 30 * 60;      // seconds between checks of feeds and APIs
 var MANUAL_EVERY = 60;         // the same for the "Check now" button
 var IDLE_LIMIT = 12 * 3600;    // remove the old torrent after this even if it is still loaded
 var GONE_AFTER = 10 * 60;      // stop following when the torrent has been missing from the library this long
+var COMPLETE_AFTER = 14 * 86400; // a complete season is followed this long after its last change, for late fixes
 var STALE_AFTER = 2 * 3600;    // health is "not OK" without a good check for this long
 var SEARCH_LIMIT = 40;         // seconds to look for a topic in the section feeds (usually 10 at most)
 var HELPER_STALE = 3 * 3600;   // the helper reads each page every hour
@@ -115,18 +116,88 @@ function inner(path) {
     return (i < 0 ? path : path.substring(i + 1)).toLowerCase();
 }
 
+function isVideo(path) { return /\.(mkv|mp4|avi|ts|m2ts|m4v|mov|webm)$/i.test(path); }
+
+// "Show.S02E05.mkv", "2x05", "Show - 05 [1080p].mkv", "05. Name.mkv" -> { season, first, last }; season 0: not in the name.
+// null when the name does not say
+function episodeOf(path) {
+    var name = path.substring(path.lastIndexOf("/") + 1).replace(/\.[^.]+$/, "");
+    var m = /(?:^|[^a-z0-9])s(\d{1,2})[ ._-]*e(\d{1,4})(?:-?e(\d{1,4})|-(\d{1,3})(?![\dpi]))?/i.exec(name) || /(?:^|[^a-z0-9])(\d{1,2})x(\d{2,3})(?!\d)/i.exec(name);
+    if (!m) {
+        m = /(?:^|[^a-z])(?:episode|ep|e)[ ._-]*(\d{1,4})(?!\d)/i.exec(name) || /(?:серия|серія)[ ._-]*(\d{1,4})/i.exec(name)
+            || / - (\d{1,4})(?:v\d)?(?=$|[ ._]*[\[(]|[ ._]+-|\.)/.exec(name) || /^\[?(\d{1,3})(?=$|[\]. _-])/.exec(name) || /\[(\d{1,3})(?:v\d)?\]/.exec(name);
+        if (m) m = [m[0], 0, m[1]];
+    }
+    if (!m) return null;
+    var first = Number(m[2]), last = Number(m[3] || m[4] || first);
+    return { season: Number(m[1]), first: first, last: last > first && last - first < 10 ? last : first };
+}
+
+// Which file of the new torrent is the same as one of the old: { "#old id": new id }.
+// Same path, or for videos the same episode when the uploader renamed them; anything ambiguous is left out.
+function sameFiles(oldFiles, newFiles) {
+    var byPath = {}, taken = {}, out = {};
+    newFiles.forEach(function(f) { byPath["#" + inner(f.path)] = f.id; });
+    oldFiles.forEach(function(f) {
+        var id = byPath["#" + inner(f.path)];
+        if (id !== undefined) { out["#" + f.id] = id; taken["#" + id] = true; }
+    });
+    var videos = function(l, free) {
+        return l.filter(function(f) { return isVideo(f.path) && free(f); }).map(function(f) { return { id: f.id, e: episodeOf(f.path) }; })
+            .filter(function(v) { return v.e; });
+    };
+    var olds = videos(oldFiles, function(f) { return !("#" + f.id in out); });
+    var news = videos(newFiles, function(f) { return !taken["#" + f.id]; });
+    var like = function(v, l) {
+        return l.filter(function(w) {
+            return w.e.first === v.e.first && w.e.last === v.e.last && (w.e.season === v.e.season || !w.e.season || !v.e.season);
+        });
+    };
+    olds.forEach(function(v) {
+        var l = like(v, news);
+        if (l.length === 1 && like(l[0], olds).length === 1) out["#" + v.id] = l[0].id;
+    });
+    return out;
+}
+
 // Ids in the new torrent of the files that were watched in the old one
 function mapViewed(oldFiles, viewed, newFiles) {
-    var byId = {}, byPath = {}, out = [], i;
-    for (i = 0; i < oldFiles.length; i++) byId["#" + oldFiles[i].id] = oldFiles[i].path;
-    for (i = 0; i < newFiles.length; i++) byPath["#" + inner(newFiles[i].path)] = newFiles[i].id;
-    for (i = 0; i < viewed.length; i++) {
-        var p = byId["#" + Number(viewed[i])];
-        if (p === undefined) continue;
-        var id = byPath["#" + inner(p)];
-        if (id !== undefined) out.push(id);
-    }
-    return out;
+    var same = sameFiles(oldFiles, newFiles);
+    return viewed.map(function(id) { return same["#" + Number(id)]; }).filter(function(id) { return id !== undefined; });
+}
+
+// ---- how many episodes ----
+
+// Different episodes in the torrent; of several seasons only the last one counts. 0 when the names don't say
+function countEpisodes(l) {
+    var seen = {}, n = 0, all = l.filter(function(f) { return isVideo(f.path); }).map(function(f) { return episodeOf(f.path); }).filter(Boolean);
+    var season = Math.max.apply(null, [0].concat(all.map(function(e) { return e.season; })));
+    all.forEach(function(e) {
+        if (e.season !== season) return;
+        for (var i = e.first; i <= e.last; i++) if (i && !seen["#" + i]) { seen["#" + i] = true; n++; }
+    });
+    return n;
+}
+
+// "Серии: 1-9 из 10", "[9 из 12]", "Серии: 1-4 (10)" -> { have: 9, total: 10 }; null for "1-8 из ?" and the like
+function episodesInTitle(title) {
+    var m = /(?:^|\D)(\d{1,4})\s+(?:из|із|з|of)\s+(\d{1,4})(?![\d+?])/i.exec(title)
+        || /Сер[иі][яиії][^\d(]{0,3}(?:\d+\s*[-–]\s*)?(\d{1,4})\s*\((\d{1,4})\)/i.exec(title);
+    return m && Number(m[2]) >= Number(m[1]) && Number(m[1]) ? { have: Number(m[1]), total: Number(m[2]) } : null;
+}
+
+// -> { have, total, known }; 0 = not known. known: the site says it, so the user isn't asked and can't change it
+function progress(sub) {
+    var s = sub.site_total ? { have: sub.site_have, total: sub.site_total } : episodesInTitle(sub.title || "");
+    return s ? { have: s.have, total: s.total, known: true } : { have: sub.have || 0, total: sub.total || 0, known: false };
+}
+
+function setTotal(sub, total) {
+    if (!/^\d{1,4}$/.test(String(total))) throw new Error("Enter the number of episodes");
+    var p = progress(sub), n = Number(total);
+    if (p.known) throw new Error("The site says " + p.total + " episodes");
+    if (n && n < p.have) throw new Error("There are already " + p.have + " episodes");
+    sub.total = n;             // 0 = not known
 }
 
 // ---- settings (owner only) and Telegram ----
@@ -153,23 +224,25 @@ function escapeHtml(s) {
     return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
-// -> "" or what went wrong. Never pass on the raw error of ts.http: it contains the address with the token.
-function telegram(s, text) {
+// -> { error: "" or what went wrong, id: of the message }. Never pass on the raw error of ts.http: it contains the
+// address with the token. buttons (optional): [[{ text, callback_data }]]
+function telegram(s, text, buttons) {
     var body = { chat_id: s.tg_chat, text: text, parse_mode: "HTML", link_preview_options: { is_disabled: true } };
     if (s.tg_topic) body.message_thread_id = Number(s.tg_topic);
+    if (buttons) body.reply_markup = { inline_keyboard: buttons };
     var r;
     try { r = ts.http.post(TELEGRAM + "/bot" + s.tg_token + "/sendMessage", body, { headers: { "Content-Type": "application/json" } }); }
-    catch (e) { return "Telegram: no answer"; }
-    if (r.ok) return "";
+    catch (e) { return { error: "Telegram: no answer" }; }
+    if (r.ok) return { error: "", id: Number(at(r.json(), "result.message_id")) || 0 };
     var why = "";
     try { why = String(r.json().description || ""); } catch (e) {}
-    return "Telegram: " + (why || "HTTP " + r.status).substring(0, 150);
+    return { error: "Telegram: " + (why || "HTTP " + r.status).substring(0, 150) };
 }
 
 // Messages wait here until Telegram takes them (10 tries, one per tick)
-function queue(text) {
+function queue(text, buttons, ask) {
     var box = load("outbox", []);
-    box.push({ text: text, tries: 0 });
+    box.push({ text: text, buttons: buttons, ask: ask, tries: 0 });
     save("outbox", box.slice(-20));
 }
 
@@ -179,9 +252,11 @@ function sendQueue() {
     var s = loadSettings(), left = [], error = "";
     if (s.tg_token && s.tg_chat) {
         for (var i = 0; i < box.length; i++) {
-            var e = error || telegram(s, box[i].text);   // after one failure leave the rest for the next tick
-            if (!e) continue;
-            error = e;
+            if (!error) {                                // after one failure leave the rest for the next tick
+                var r = telegram(s, box[i].text, box[i].buttons);
+                if (!r.error) { if (box[i].ask) asked(box[i].ask, r.id); continue; }
+                error = r.error;
+            }
             if (++box[i].tries < 10) left.push(box[i]);
         }
     }
@@ -189,23 +264,42 @@ function sendQueue() {
     setRun({ telegram_error: error });
 }
 
+// Remember which message asks, so a reply to it finds the series
+function asked(ask, message) {
+    var subs = load("subs", []);
+    subs.forEach(function(s) { if (s.ask === ask) s.ask_message = message; });
+    save("subs", subs);
+}
+
+// The question of how many episodes there will be: once per series, only when nobody knows and someone hears the answer
+function askTotal(sub) {
+    var run = load("run", {}), p = progress(sub);
+    if (sub.ask || p.total || !run.listen_asks || run.listen_error || !loadSettings().tg_listen) return null;
+    sub.ask = (run.asks || 0) + 1;
+    setRun({ asks: sub.ask });
+    var numbers = [8, 10, 12, 24, 16, 20, 26, 50, 100].filter(function(n) { return n >= p.have; }).slice(0, 4);
+    var button = function(label, n) { return { text: label, callback_data: "total:" + sub.ask + ":" + n }; };
+    return [numbers.sort(function(a, b) { return a - b; }).map(function(n) { return button(String(n), n); }), [button("Don't know", 0)]];
+}
+
+function shortTitle(sub) { return escapeHtml(sub.title.length > 150 ? sub.title.substring(0, 150) + "…" : sub.title); }
+
 // "📺 Series updated / title / new files"
 function announce(sub, oldFiles, newFiles, headline) {
-    var had = {}, fresh = [], i;
-    for (i = 0; i < oldFiles.length; i++) had["#" + inner(oldFiles[i].path)] = true;
-    for (i = 0; i < newFiles.length; i++) {
-        var p = newFiles[i].path;
-        if (/\.(mkv|mp4|avi|ts|m2ts|m4v|mov|webm)$/i.test(p) && !had["#" + inner(p)])
-            fresh.push(p.substring(p.lastIndexOf("/") + 1).replace(/\.[^.]+$/, ""));
-    }
-    var title = sub.title.length > 150 ? sub.title.substring(0, 150) + "…" : sub.title;
-    var text = "📺 <b>" + (headline || "Series updated") + "</b>\n" + escapeHtml(title);
+    var same = sameFiles(oldFiles, newFiles), had = {}, fresh = [];
+    for (var k in same) had["#" + same[k]] = true;
+    newFiles.forEach(function(f) {
+        if (isVideo(f.path) && !had["#" + f.id]) fresh.push(f.path.substring(f.path.lastIndexOf("/") + 1).replace(/\.[^.]+$/, ""));
+    });
+    var text = "📺 <b>" + (headline || "Series updated") + "</b>\n" + shortTitle(sub);
     if (fresh.length) {
         fresh.sort();
         text += "\n" + (fresh.length > 3 ? fresh.length + (headline ? " files, last: " : " new files, last: ") + escapeHtml(fresh[fresh.length - 1])
             : (headline ? "" : "New: ") + escapeHtml(fresh.join(", ")));
     }
-    queue(text);
+    var buttons = headline ? null : askTotal(sub);      // at the first update, not when it is added
+    if (buttons) text += "\n\nHow many episodes will there be? Tap, or reply with the number.";
+    queue(text, buttons, buttons ? sub.ask : 0);
 }
 
 // ---- feed ----
@@ -280,7 +374,7 @@ function fetchRelease(site, id) {
     if (/^\/[^\/\s"'<>][^\s"'<>]*$/.test(poster)) poster = /^https?:\/\/[^\/]+/.exec(site.url)[0] + poster;
     return {
         id: text(d, f.id), title: f.title.map(function(p) { return text(d, p); }).filter(Boolean).join(" / "),
-        poster: isImage(poster) ? poster : "", versions: out
+        poster: isImage(poster) ? poster : "", total: Number(f.total && text(d, f.total)) || 0, versions: out
     };
 }
 
@@ -314,7 +408,7 @@ function remember(t, keep) {
 }
 
 function releaseEntry(release, t) {
-    return { hash: t.hash, magnet: t.magnet, title: release.title + " (" + t.name + ")", poster: release.poster };
+    return { hash: t.hash, magnet: t.magnet, title: release.title + " (" + t.name + ")", poster: release.poster, total: t.last ? release.total : 0, have: t.last };
 }
 
 function stepRelease(sub) {
@@ -415,6 +509,7 @@ function continueFirst(sub) {
     var l = files(ts.torrent.get(sub.hash, sub.user_id));
     if (l.length) {
         sub.first = "";
+        sub.have = countEpisodes(l);
         if (sub.tell) announce(sub, [], l, "Added to Silo");
         sub.tell = false;
     } else ts.torrent.add(sub.first, { user_id: sub.user_id });   // makes Silo ask for the file list again
@@ -438,6 +533,7 @@ function continueSwap(sub) {
     var old = ts.torrent.get(sub.hash, sub.user_id);
     if (!p.ready) {            // from now on it can be watched
         p.ready = now();
+        sub.have = countEpisodes(newFiles);
         announce(sub, files(old), newFiles);
     }
     if (String(old.StatString) !== "Torrent in db" && now() - p.ready < IDLE_LIMIT) {
@@ -473,6 +569,7 @@ function dropGone() {
             sub.pending = null;
             sub.updated = now();
             sub.gone = 0;
+            delete sub.have;
             return true;
         }
         sub.error = "";
@@ -484,11 +581,38 @@ function dropGone() {
     if (changed) save("subs", kept);
 }
 
-// entry: what the site has now, { hash, magnet, title, section, poster }, or nothing if the topic was not seen
+// A season with all its episodes: follow it a while longer (uploaders fix things), then stop and say so
+function dropComplete() {
+    var subs = load("subs", []), changed = false;
+    var kept = subs.filter(function(sub) {
+        if (!sub.hash || sub.pending || sub.first || sub.gone) return true;
+        var p = progress(sub);
+        if (!p.known && sub.have === undefined) {       // followed before 1.4.0, or picked from the library
+            try { sub.have = countEpisodes(files(ts.torrent.get(sub.hash, sub.user_id))); } catch (e) { return true; }
+            changed = true;
+            p = progress(sub);
+        }
+        if (!p.total || p.have < p.total) {
+            if (sub.complete) { sub.complete = 0; changed = true; }
+            return true;
+        }
+        if (!sub.complete) { sub.complete = now(); changed = true; }
+        if (now() - Math.max(sub.complete, sub.updated || 0) < COMPLETE_AFTER) return true;
+        console.log("[Follow] topic " + sub.topic + ": complete, no longer followed");
+        queue("✅ <b>Season complete</b>\n" + shortTitle(sub) + "\nAll " + p.total + " episodes are in Silo, no longer followed");
+        changed = true;
+        return false;
+    });
+    if (changed) save("subs", kept);
+}
+
+// entry: what the site has now, { hash, magnet, title, section, poster, total, have }, or nothing if the topic was not seen
 function step(sub, entry) {
     if (!entry || (sub.hash && !inLibrary(sub.user_id, sub.hash))) return;      // gone: see dropGone
     if (entry.title) sub.title = entry.title;
     if (entry.section) sub.section = entry.section;
+    sub.site_total = entry.total || 0;
+    sub.site_have = entry.have || 0;
     findPoster(sub, entry);
     if (!sub.hash) addFirst(sub, entry);
     else if (entry.hash !== sub.hash && !(sub.pending && sub.pending.hash === entry.hash)) startSwap(sub, entry);
@@ -549,8 +673,10 @@ function tick(minAge) {
         if (sub.pending) continueSwap(sub); else continueFirst(sub);
     });
     try { sendQueue(); } catch (e) { console.log("[Follow] Telegram: " + msg(e)); }
-    if (now() - (run.tried || 0) >= minAge) { checkSites(); return true; }
-    return false;
+    var due = now() - (run.tried || 0) >= minAge;
+    if (due) checkSites();
+    dropComplete();            // its message goes out with the next tick
+    return due;
 }
 
 // ---- pages, read by the helper only ----
@@ -627,6 +753,8 @@ ts.web.get("/api/list", signedIn(function(req, res) {
         followed[subs[i].hash] = true;
         if (subs[i].pending) subs[i].pending.magnet = "";   // may hold the personal tracker key
         subs[i].first = !!subs[i].first;
+        subs[i].episodes = progress(subs[i]);
+        subs[i].until = subs[i].complete ? Math.max(subs[i].complete, subs[i].updated || 0) + COMPLETE_AFTER : 0;
         mine.push(subs[i]);
     }
     var l = ts.torrent.list(req.user.id) || [];
@@ -691,7 +819,7 @@ ts.web.post("/api/settings", ownerOnly(function(req, res) {
     saved.tg_topic = chat ? topic : "";
     saved.tg_listen = !!b.tg_listen;
     saveSettings(saved);
-    var run = { telegram_error: "", listen_error: "", listen_bot: "", listen_seen: now() };
+    var run = { telegram_error: "", listen_error: "", listen_bot: "", listen_asks: false, listen_seen: now() };
     run.saved = (load("run", {}).saved || 0) + 1;      // the listener starts afresh
     changed.forEach(function(site) {
         run[site.id + "_error"] = "";
@@ -705,7 +833,7 @@ ts.web.post("/api/settings", ownerOnly(function(req, res) {
 ts.web.post("/api/settings/test", ownerOnly(function(req, res) {
     var s = loadSettings();
     if (!s.tg_token || !s.tg_chat) throw new Error("Save the bot token and chat ID first");
-    var error = telegram(s, "📺 <b>Follow works</b>\nSilo will write here when a series is updated.");
+    var error = telegram(s, "📺 <b>Follow works</b>\nSilo will write here when a series is updated.").error;
     setRun({ telegram_error: error });
     if (error) throw new Error(error);
     res.json({ status: "ok" });
@@ -788,14 +916,36 @@ ts.web.get("/api/telegram/bot", fromHelper(function(b, res) {
 }));
 
 ts.web.post("/api/telegram/bot", fromHelper(function(b, res) {
-    setRun({ listen_bot: text(b, "bot").substring(0, 64), listen_all: !!b.all, listen_error: b.error ? msg(b.error) : "" });
+    setRun({ listen_bot: text(b, "bot").substring(0, 64), listen_all: !!b.all, listen_asks: !!b.asks, listen_error: b.error ? msg(b.error) : "" });
     res.json({ status: "ok" });
+}));
+
+// The answer to askTotal. ask: from a button, message: the id of the message replied to
+ts.web.post("/api/telegram/answer", fromHelper(function(b, res) {
+    var subs = load("subs", []), sub = subs.filter(function(s) {
+        return s.ask && (b.ask ? s.ask === Number(b.ask) : s.ask_message && s.ask_message === Number(b.message));
+    })[0];
+    if (!sub) return res.status(404).json({ error: "This series is no longer followed" });
+    setTotal(sub, b.total);
+    save("subs", subs);
+    res.json({ text: sub.total ? "Follow stops two weeks after episode " + sub.total : "Followed until you stop it" });
 }));
 
 // Followed in the owner's library; a Telegram message follows when the episodes can be played
 ts.web.post("/api/link", fromHelper(function(b, res) {
     var message = text(b, "text"), section = SITE_LIST.some(function(s) { return s.section && find(s.section.link, message); });
     follow("owner", message, section ? message : "", "", true);
+    res.json({ status: "ok" });
+}));
+
+// How many episodes there will be, from the page; 0 = not known
+ts.web.post("/api/total", signedIn(function(req, res) {
+    var b = req.body || {}, subs = load("subs", []), sub = subs.filter(function(s) {
+        return s.user_id === req.user.id && s.topic === String(b.topic) && s.tracker === b.tracker;
+    })[0];
+    if (!sub) throw new Error("This series is no longer followed");
+    setTotal(sub, text(b, "total").trim() || 0);
+    save("subs", subs);
     res.json({ status: "ok" });
 }));
 

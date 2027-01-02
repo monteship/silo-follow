@@ -143,6 +143,7 @@ def build(extra_sites):
         "FEED_EVERY = 30 * 60": "FEED_EVERY = 0",
         "IDLE_LIMIT = 12 * 3600": "IDLE_LIMIT = 15",
         "GONE_AFTER = 10 * 60": "GONE_AFTER = 6",
+        "COMPLETE_AFTER = 14 * 86400": "COMPLETE_AFTER = 8",
     }.items():
         assert a in code, a
         code = code.replace(a, b)

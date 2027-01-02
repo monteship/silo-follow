@@ -65,11 +65,12 @@
     "page": "https://aniliberty.top/anime/releases/release/{id}",
     "note": "the release page or its RSS link. The best version is taken, highest resolution and bitrate.",
     "read": "api",
-    "url": "https://aniliberty.top/api/v1/anime/releases/{id}?include=id,name,poster,torrents",
+    "url": "https://aniliberty.top/api/v1/anime/releases/{id}?include=id,name,poster,episodes_total,torrents",
     "fields": {
       "id": "id",
       "title": ["name.main", "name.english"],
       "poster": "poster.src",
+      "total": "episodes_total",
       "versions": "torrents"
     },
     "version": {

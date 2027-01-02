@@ -32,6 +32,7 @@ in both JavaScript and Python: use `[\s\S]` for "anything, also line breaks", an
   then appear in the settings by themselves.
 
 **`api`**: JSON with one or more versions of a release, read by the plugin every 30 min. The best version is followed.
-- `fields`: where to find `id`, `title` (a list, joined with " / "), `poster`, `versions` (the list).
+- `fields`: where to find `id`, `title` (a list, joined with " / "), `poster`, `versions` (the list), optional
+  `total` (how many episodes there will be).
 - `version`: where in each of them `hash`, `magnet`, `quality`, `codec`, `made` (creation date, stays the same when a
   torrent is updated), `episodes` ("1-12"), `size` are. `a.b` = b inside a.

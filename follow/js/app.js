@@ -36,7 +36,28 @@ function stateText(s) {
     if (s.pending) return s.pending.state === 'idle'
         ? 'New version added; the old one goes away when nobody is watching it'
         : 'New version found, getting its file list';
+    if (s.until) return 'Complete; followed until ' + when(s.until) + ' for late fixes';
     return s.updated ? 'Updated ' + when(s.updated) : 'No update yet, following since ' + when(s.added);
+}
+
+// "9 of 10 episodes", or a field for the total when the site does not say it
+function episodes(s) {
+    var e = s.episodes, box = el('p', 'hint eps');
+    if (e.known) { box.textContent = (e.have ? e.have + ' of ' : '') + e.total + ' episodes'; return box; }
+    if (!s.hash) return null;
+    var input = el('input', 'input');
+    input.type = 'number';
+    input.min = 0;
+    input.max = 9999;
+    input.placeholder = '?';
+    input.value = e.total || '';
+    input.setAttribute('aria-label', 'Number of episodes in ' + (s.title || 'topic ' + s.topic));
+    input.title = 'How many episodes there will be. Follow stops two weeks after the last one; empty = never';
+    input.onchange = function() {
+        act('total', { topic: s.topic, tracker: s.tracker, total: input.value }, input.value ? 'Saved' : 'Followed until you stop it');
+    };
+    box.append((e.have || 0) + ' of ', input, ' episodes');
+    return box;
 }
 
 var sites = {}, waiting = '';     // the sites Follow knows, by id; names of the followed ones the helper reads
@@ -76,6 +97,8 @@ function render(d) {
         a.rel = 'noopener noreferrer';
         info.appendChild(a);
         info.appendChild(el('p', 'hint', stateText(s)));
+        var eps = episodes(s);
+        if (eps) info.appendChild(eps);
         if (s.error) info.appendChild(el('p', 'hint bad', s.error));
         var stop = el('button', 'btn btn-secondary btn-sm', 'Stop');
         stop.onclick = function() { act('remove', { topic: s.topic, tracker: s.tracker }, 'No longer followed; the torrent stays'); };
@@ -238,4 +261,4 @@ document.addEventListener('keydown', function(ev) { if (ev.key === 'Escape') hid
 window.addEventListener('resize', hideTip);
 
 refresh();
-setInterval(refresh, 60000);
+setInterval(function() { if (!$('subs').contains(document.activeElement)) refresh(); }, 60000);   // not while typing

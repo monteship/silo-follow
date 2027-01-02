@@ -17,12 +17,12 @@ feed = {"hash": OLD, "code": 200, "only": "", "down": [], "asked": [], "title": 
 # Toloka: topic 77, user "u", password "right"
 toloka = {"id": 1, "logins": 0, "downloads": 0, "pages": 0}
 # AniLiberty: release 55 = "some-show"
-ani = {"code": 200, "torrents": [], "asked": 0}
+ani = {"code": 200, "torrents": [], "asked": 0, "total": None}
 # TVmaze: shows = (name, first day, poster)
 maze = {"code": 200, "asked": [], "shows": []}
 # Telegram: tg = messages sent by the plugin or the bot
 tg = []
-tgbot = {"updates": [], "seen": 0, "polls": 0, "code": 200, "like": 200, "likes": []}
+tgbot = {"updates": [], "seen": 0, "polls": 0, "code": 200, "like": 200, "likes": [], "answers": []}
 # a made-up site with a magnet on the page: page 5
 page5 = {"hash": OLD}
 
@@ -90,6 +90,9 @@ class Sites(http.server.BaseHTTPRequestHandler):
         code, result = 200, True
         if method == "sendMessage":
             tg.append(q)
+            result = {"message_id": 1000 + len(tg)}
+        elif method in ("answerCallbackQuery", "editMessageReplyMarkup"):
+            tgbot["answers"].append((method, q))
         elif method == "getMe":
             result = {"username": "follow_bot", "can_read_all_group_messages": True}
         elif method == "getUpdates":
@@ -133,7 +136,7 @@ class Sites(http.server.BaseHTTPRequestHandler):
             return self.reply(200, [])
         ani["asked"] += 1
         names = {"main": "Шоу & Ко", "english": "Some Show"}
-        answer = {"id": 55, "name": names, "poster": {"src": "/p/1.jpg"}, "torrents": ani["torrents"]}
+        answer = {"id": 55, "name": names, "poster": {"src": "/p/1.jpg"}, "episodes_total": ani["total"], "torrents": ani["torrents"]}
         self.reply(ani["code"] if release in ("55", "some-show") else 404, answer)
 
     def tvmaze(self, name):

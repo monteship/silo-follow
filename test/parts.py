@@ -711,4 +711,109 @@ def gone():
     ok("can be followed again", c == 200 and set(lib()) == {OLD, NEW}, (c, r))
 
 
-PARTS = [settings, rutracker, toloka_site, links, bot, aniliberty, extra, posters, gone]
+def episodes():
+    """How many episodes there will be: asked in Telegram, set on the page, or read from the title; then it stops."""
+    use_key()
+    LINK = "https://rutracker.org/forum/viewtopic.php?t=123"
+    out = open(TMP + "/bot.log", "w")
+    env = helper_env(TELEGRAM_URL=state["web"], TELEGRAM_WAIT="1", TELEGRAM_REST="0.5")
+    listener = subprocess.Popen([sys.executable, HELPER, "listen"], stdout=out, stderr=out, env=env)
+
+    def send(**update):
+        n = len(tgbot["updates"]) + 1
+        tgbot["updates"].append({"update_id": n, **update})
+        until(lambda: tgbot["seen"] > n, 15)
+        time.sleep(0.5)
+
+    def message(text, to, bot=True, chat=-100):
+        return {
+            "message_id": 50,
+            "chat": {"id": chat},
+            "from": {"id": 1},
+            "text": text,
+            "reply_to_message": {"message_id": to, "from": {"is_bot": bot}},
+        }
+
+    try:
+        call(S, {"tg_token": TOKEN, "tg_chat": "-100", "tg_listen": True})
+        ok("listening", until(lambda: settings_now()["listen_bot"] == "follow_bot", 20), settings_now())
+        feed.update(hash=OLD, title="Show / Серии: 1-2 из ? (X)")
+        follow(LINK, section="189")
+        ok("first files", until(lambda: (tick(), not subs()[0]["first"])[1], 60), subs())
+        ok("not asked when it is added", not tg, tg)
+        feed["hash"] = NEW
+        ok("asked at the first update", until(lambda: (tick(), tg)[1], 75), subs())
+        q = tg[0]
+        rows = q.get("reply_markup", {}).get("inline_keyboard", [[]])
+        ok(
+            "question with buttons",
+            "Series updated" in q["text"]
+            and "How many episodes" in q["text"]
+            and [b["text"] for b in rows[0]] == ["8", "10", "12", "24"]
+            and rows[1][0]["text"] == "Don't know",
+            q,
+        )
+
+        def tap(b, chat=-100):
+            m = {"message_id": 1001, "chat": {"id": chat}, "reply_markup": {"inline_keyboard": rows}}
+            send(callback_query={"id": "q", "data": b["callback_data"], "message": m})
+
+        tap(rows[0][1], chat=-5)
+        ok("button in another chat: ignored", not subs()[0].get("total"), subs())
+        tap(rows[0][1])
+        ok("button sets the total", subs()[0]["episodes"]["total"] == 10, subs())
+        marked = [b["text"] for m, a in tgbot["answers"] if "reply_markup" in a for b in a["reply_markup"]["inline_keyboard"][0]]
+        ok("choice is marked", marked == ["8", "✓ 10", "12", "24"], tgbot["answers"])
+        send(message=message("13", 1001))
+        ok("reply with another number", subs()[0]["episodes"]["total"] == 13 and tgbot["likes"] == [50], subs())
+        send(message=message("7", 999))
+        send(message=message("7", 1001, chat=-5))
+        send(message=message("7", 1001, bot=False))
+        ok("other replies: ignored", subs()[0]["episodes"]["total"] == 13 and len(tg) == 1, (subs(), tg))
+        tap(rows[1][0])
+        ok("don't know: no total", subs()[0]["episodes"]["total"] == 0, subs())
+        c, r = call(P + "telegram/answer", {"ask": 1, "total": 5})
+        ok("answers need the key", c == 403, (c, r))
+        t = {"topic": "123", "tracker": "rutracker"}
+        c, r = call(P + "total", {**t, "total": "12"})
+        ok("set on the page", c == 200 and subs()[0]["episodes"]["total"] == 12, (c, r))
+        ok("nonsense refused", call(P + "total", {**t, "total": "x"})[0] == 400 and call(P + "total", t, auth=False)[0] == 401)
+
+        def swapped():
+            tick()
+            return set(lib()) == {NEW}
+
+        ok("swap finishes", until(swapped, 75), subs())
+        time.sleep(9)
+        tick()
+        ok("not complete: still followed", len(subs()) == 1, subs())
+        feed["title"] = "Show / Серии: 1-3 из 3 (X)"
+        tick()
+        s = subs()[0]
+        ok("the title wins, complete", s["episodes"] == {"have": 3, "total": 3, "known": True} and s["until"], s)
+        ok("then it can't be changed", call(P + "total", {**t, "total": "5"})[0] == 400)
+        feed["title"] = "Show / Серии: 1-3 из 4 (X)"
+        tick()
+        ok("one more announced: not complete", not subs()[0]["until"], subs())
+        feed["title"] = "Show / Серии: 1-4 (4)"
+        tick()
+        tg.clear()
+        time.sleep(9)
+        tick()
+        tick()
+        ok("complete: no longer followed, torrent stays", not subs() and set(lib()) == {NEW}, (subs(), set(lib())))
+        ok("told once", len(tg) == 1 and "Season complete" in tg[0]["text"] and "All 4 episodes" in tg[0]["text"], tg)
+        ok("health", health()["status"] == "OK", health())
+        tap(rows[0][0])
+        ok("late tap: told why", "no longer followed" in tgbot["answers"][-1][1]["text"], tgbot["answers"][-1])
+        ani.update(total=12, torrents=[version(1, "h1", "HEVC", "1-2", "m2", 1)])
+        follow("https://aniliberty.top/anime/releases/release/some-show")
+        ok("AniLiberty says the total", subs()[0]["episodes"] == {"have": 2, "total": 12, "known": True}, subs())
+        ok("listener still running", listener.poll() is None, open(TMP + "/bot.log").read()[-800:])
+    finally:
+        listener.kill()
+        listener.wait()
+        out.close()
+
+
+PARTS = [settings, rutracker, toloka_site, links, bot, aniliberty, extra, posters, gone, episodes]
