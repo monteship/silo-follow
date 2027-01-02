@@ -1,23 +1,44 @@
 <h1><img src="follow/img/ico-follow.svg" width="40" height="40" align="top" alt=""> Follow</h1>
 
-A plugin for [Silo](https://github.com/YouROK/TorrServer) (the successor of TorrServer) that keeps a series up to date.
+A plugin for [Silo](https://github.com/YouROK/TorrServer/tree/silo) (the successor of TorrServer) that keeps a series up to date.
 Uploaders add new episodes by replacing the torrent of the same topic; Follow notices and swaps the torrent in your library.
-Title, poster, category and watched marks stay.
+Title, poster, category and watched marks stay, even when the uploader renames the files.
 
 ![The Follow page: followed series and a field to add one by its link](docs/series.png)
 
-- **Add a series by its link**: on the Follow page, or by posting it in a Telegram topic.
-- **Sites**: RuTracker, Toloka, AniLiberty. Each is one entry in [`follow/sites.json`](follow/sites.json); see [SITES.md](SITES.md) to add one.
+- **Add a series by its link**: on the Follow page, or by posting it in a Telegram chat.
 - **Safe swap**: the old torrent goes only when the new one has its file list and nobody is watching (12 h at most).
-- **Removed from Silo = no longer followed**: delete a torrent in Silo and Follow forgets its series about 10 minutes later.
-- **Stops by itself**: two weeks after a season is complete, or at once if it was complete when you added it. The number of episodes comes from the site ("1-9 из 10"); when
-  it isn't there, Follow asks once in Telegram at the first update, or set it on the Follow page.
 - **Telegram message** when new episodes can be played.
+- **Stops by itself** two weeks after a season is complete, or at once if it was complete when you added it.
+- **Removed from Silo = no longer followed**: delete a torrent in Silo and Follow forgets its series about 10 minutes later.
+- **Posters**: a torrent without one gets it from the site, or from TVmaze for RuTracker series.
 - Every Silo account follows its own series; only the owner sees the settings.
 
-In Telegram (an example): post a link, get a 👍, then a message when it can be played and after every update.
+To know when a season is complete, Follow reads the number of episodes from the site ("1-9 из 10"). When it isn't there,
+Follow asks once in Telegram at the first update (tap a number or reply with one), or you enter it on the Follow page.
+Without a number the series is followed until you stop it.
+
+## Sites
+
+| Site | Checked | Good to know |
+|---|---|---|
+| RuTracker | every 30 min | No login. A link alone works when the topic was updated in the last weeks; otherwise add its torrent to Silo first and pick it on the Follow page |
+| Toloka | every hour | Needs your Toloka login |
+| AniLiberty | every 30 min | No login. Takes the best version: highest resolution, then bitrate |
+
+Each site is one entry in [`follow/sites.json`](follow/sites.json); see [SITES.md](SITES.md) to add one.
+
+## Telegram
+
+Optional. Post a link, get a 👍, then a message when it can be played and after every update (an example):
 
 <img src="docs/telegram.png" width="600" alt="A link posted in Telegram, answered with a thumbs up, then the messages Added to Silo and Series updated">
+
+1. Send `/newbot` to `@BotFather` and copy the token. Use this bot only for Follow: two programs can't read the same bot's messages.
+2. Send `/setprivacy` to `@BotFather`, pick the bot and choose Disable. Otherwise it sees only `/follow <link>`.
+3. Add the bot to your group, then enter the token and the chat ID in Follow's settings. For one topic of a group use
+   `chat/topic`, like `-1001234567890/15`.
+4. Tick "Add series from links sent there" to add series this way. They go to the owner's library.
 
 ## Parts
 
@@ -47,7 +68,7 @@ Silo is expected in `/opt/silo`, running as user `silo` on port 8090 of the same
    systemctl daemon-reload
    systemctl enable --now silo-follow.timer silo-follow-bot.service
    ```
-3. Open Follow in Silo and fill in the Toloka login and the Telegram bot, if you want them.
+3. Open Follow in Silo and fill in the Toloka login and the [Telegram bot](#telegram), if you want them.
 
    ![Settings: Toloka login and Telegram bot](docs/settings.png)
 
@@ -56,13 +77,20 @@ they have to be entered again.
 
 ## Update
 
-Install the new zip the same way; Silo asks whether to update. If the release notes say that the helper changed, install
-the files from `helper/` again and restart `silo-follow-bot.service`. An update removes the plugin's copy of the key; the
-timer puts it back within 5 minutes.
+Install the new zip the same way; Silo asks whether to update. An update removes the plugin's copy of the key; the timer
+puts it back within 5 minutes.
+
+The helper is updated separately. It last changed in **1.4.0**: if yours is older, update the plugin first, then run in a
+fresh copy of this repository, as root:
+
+```sh
+install -m 755 helper/silo-follow /usr/local/bin/
+systemctl restart silo-follow-bot.service
+```
 
 ## Release
 
-Raise `version` in `follow/info.yaml`, run the tests, commit and push. Then push a tag with the same version:
+Raise `version` in `follow/info.yaml` (and the version under [Update](#update) if the helper changed), run the tests, commit and push. Then push a tag with the same version:
 
 ```sh
 git tag v1.4.1 && git push origin v1.4.1
@@ -84,6 +112,8 @@ small Creative Commons films are fetched as real torrents.
 ## Status
 
 `GET /plugins/follow/api/health` (no sign-in, only counts and error texts) answers `{"status": "OK", …}` or `"Problem"`.
+
+Tested with Silo.3. Silo and its plugin interface are young, so a Silo update can break Follow.
 
 ## License
 
