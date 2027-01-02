@@ -32,7 +32,8 @@ function when(sec) {
 
 function stateText(s) {
     if (!s.hash) return 'Its torrent is added to Silo within 5 minutes';
-    if (s.first) return 'Added to Silo, getting its file list';
+    if (s.first) return 'Added to Silo, getting its file list'
+        + (s.episodes.total && s.episodes.have >= s.episodes.total ? '; the season is complete, so it is not followed after that' : '');
     if (s.pending) return s.pending.state === 'idle'
         ? 'New version added; the old one goes away when nobody is watching it'
         : 'New version found, getting its file list';

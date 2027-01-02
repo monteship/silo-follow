@@ -1,6 +1,6 @@
 id: "follow"
 name: "Follow"
-version: "1.4.0"
+version: "1.4.1"
 author: "monteship"
 description: "Replaces a torrent when its tracker topic gets new episodes"
 entry: "service.js"

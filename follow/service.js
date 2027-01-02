@@ -510,7 +510,9 @@ function continueFirst(sub) {
     if (l.length) {
         sub.first = "";
         sub.have = countEpisodes(l);
-        if (sub.tell) announce(sub, [], l, "Added to Silo");
+        var p = progress(sub);
+        sub.told = !!sub.tell && p.total > 0 && p.have >= p.total;      // one message is enough
+        if (sub.tell) announce(sub, [], l, sub.told ? "Added to Silo, season complete" : "Added to Silo");
         sub.tell = false;
     } else ts.torrent.add(sub.first, { user_id: sub.user_id });   // makes Silo ask for the file list again
 }
@@ -581,7 +583,8 @@ function dropGone() {
     if (changed) save("subs", kept);
 }
 
-// A season with all its episodes: follow it a while longer (uploaders fix things), then stop and say so
+// A season with all its episodes: after an update follow it a while longer (uploaders fix things), then stop and say so.
+// One that was complete from the start is not followed any further.
 function dropComplete() {
     var subs = load("subs", []), changed = false;
     var kept = subs.filter(function(sub) {
@@ -597,9 +600,9 @@ function dropComplete() {
             return true;
         }
         if (!sub.complete) { sub.complete = now(); changed = true; }
-        if (now() - Math.max(sub.complete, sub.updated || 0) < COMPLETE_AFTER) return true;
+        if (sub.updated && now() - Math.max(sub.complete, sub.updated) < COMPLETE_AFTER) return true;
         console.log("[Follow] topic " + sub.topic + ": complete, no longer followed");
-        queue("✅ <b>Season complete</b>\n" + shortTitle(sub) + "\nAll " + p.total + " episodes are in Silo, no longer followed");
+        if (!sub.told) queue("✅ <b>Season complete</b>\n" + shortTitle(sub) + "\nAll " + p.total + " episodes are in Silo, no longer followed");
         changed = true;
         return false;
     });
